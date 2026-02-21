@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <title>DOREI HUB - ULTIMATE RANDOM</title>
+    <style>
+        body { background: #fdfdfd; color: #333; font-family: 'Helvetica Neue', Arial, sans-serif; margin: 0; display: flex; flex-direction: column; align-items: center; min-height: 100vh; }
+        header { width: 100%; padding: 20px 0; text-align: center; background: #fff; border-bottom: 1px solid #f0f0f0; border-top: 5px solid #00d2ff; }
+        #score-display { font-size: 40px; font-weight: 800; color: #00d2ff; }
+        
+        .timer-container { margin: 20px; padding: 15px; background: #fff; border-radius: 15px; box-shadow: 0 4px 15px rgba(0,0,0,0.1); text-align: center; width: 220px; border: 2px solid #ff6b6b; }
+        #timer-display { font-size: 35px; font-weight: bold; color: #ff6b6b; font-family: monospace; }
+
+        .quiz-container { width: 95%; max-width: 700px; background: #fff; padding: 30px; border-radius: 20px; box-shadow: 0 10px 40px rgba(0,0,0,0.08); margin-bottom: 50px; }
+        .level-selector { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+        .level-btn { border: 2px solid #00d2ff; background: #fff; color: #00d2ff; padding: 15px 5px; border-radius: 12px; cursor: pointer; font-weight: bold; transition: 0.3s; font-size: 14px; }
+        .level-btn:hover { background: #00d2ff; color: #fff; transform: translateY(-3px); }
+        
+        #quiz-screen { display: none; }
+        .question-box { background: #f8f9fa; padding: 30px; border-radius: 15px; margin-bottom: 25px; border-left: 10px solid #00d2ff; position: relative; }
+        .question { font-size: 24px; font-weight: 800; }
+        .options { display: grid; gap: 15px; }
+        .option-btn { padding: 20px; border: 2px solid #eee; border-radius: 12px; background: #fff; cursor: pointer; font-size: 17px; text-align: left; transition: 0.2s; font-weight: 500; }
+        .option-btn:hover { border-color: #00d2ff; background: #f0faff; padding-left: 30px; }
+        
+        #feedback { position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); font-size: 120px; pointer-events: none; opacity: 0; z-index: 1000; text-shadow: 0 0 20px rgba(0,0,0,0.2); }
+        .active-fb { animation: pop 0.6s cubic-bezier(0.175, 0.885, 0.32, 1.275); }
+        @keyframes pop { 0%{opacity:0; scale:0.5;} 50%{opacity:1; scale:1.3;} 100%{opacity:0; scale:1;} }
+    </style>
+</head>
+<body>
+
+<header>
+    <div id="score-display">0 / 0</div>
+</header>
+
+<div class="timer-container">
+    <div id="timer-display">25:00</div>
+    <button onclick="toggleTimer()" id="timerBtn" style="margin-top:10px; cursor:pointer; border:none; background:#ff6b6b; color:white; padding:5px 20px; border-radius:20px; font-weight:bold;">START</button>
+</div>
+
+<div class="quiz-container">
+    <div id="setup-screen">
+        <h2 style="text-align:center; margin-bottom:20px;">学年を選んでスタート！</h2>
+        <div class="level-selector">
+            <button class="level-btn" onclick="startQuiz('中1', 10)">中1</button>
+            <button class="level-btn" onclick="startQuiz('中2', 10)">中2</button>
+            <button class="level-btn" onclick="startQuiz('中3', 20)">中3 受験</button>
+            <button class="level-btn" onclick="startQuiz('高1', 20)">高1</button>
+            <button class="level-btn" onclick="startQuiz('高2', 30)">高2</button>
+            <button class="level-btn" onclick="startQuiz('高3', 50)">高3 入試</button>
+        </div>
+    </div>
+
+    <div id="quiz-screen">
+        <div class="question-box">
+            <div id="level-tag" style="font-size:12px; color:#00d2ff; font-weight:bold; letter-spacing:1px; margin-bottom:10px;">LEVEL ACTIVE</div>
+            <div class="question" id="questionText"></div>
+        </div>
+        <div class="options" id="optionsContainer"></div>
+    </div>
+</div>
+
+<div id="feedback">⭕</div>
+
+<script>
+    // 全学年の全単語を1つの巨大な「不正解用プール」として統合
+    // 各学年のリスト（画像データより）
+    const wordMaster = {
+        "中1": [{w:"bag", m:"カバン"}, {w:"diary", m:"日記"}, {w:"pencil", m:"鉛筆"}, {w:"subject", m:"科目,題目"}],
+        "中2": [{w:"husband", m:"夫"}, {w:"wife", m:"妻"}, {w:"person", m:"人"}, {w:"neighbor", m:"近所の人"}],
+        "中3": [{w:"difficulty", m:"困難,難しさ"}, {w:"tragedy", m:"悲劇"}, {w:"accident", m:"事故"}],
+        "高1": [{w:"abroad", m:"外国で,外国へ"}, {w:"actually", m:"実際に,現実に"}, {w:"however", m:"しかしながら"}],
+        "高2": [{w:"explode", m:"爆発する"}, {w:"invade", m:"侵略する"}, {w:"equipment", m:"装備,備品"}],
+        "高3": [{w:"secretary", m:"秘書,長官"}, {w:"surface", m:"表面,外見"}, {w:"depart", m:"出発する,それる"}]
+    };
+
+    // 全意味リスト（不正解をランダムに作る用：200語以上想定）
+    const allMeanings = Object.values(wordMaster).flat().map(item => item.m);
+
+    let currentLevel = "", maxQ = 0, solved = 0, corrects = 0;
+    let timerId = null, timeLeft = 1500;
+
+    function startQuiz(lv, num) {
+        currentLevel = lv; maxQ = num; solved = 0; corrects = 0;
+        updateScore();
+        document.getElementById('setup-screen').style.display = "none";
+        document.getElementById('quiz-screen').style.display = "block";
+        document.getElementById('level-tag').innerText = lv + " モード実行中";
+        next();
+    }
+
+    function next() {
+        if (solved >= maxQ) {
+            alert(`全問終了！\nスコア: ${corrects} / ${solved}\nよく頑張ったな！`);
+            location.reload(); return;
+        }
+
+        const pool = wordMaster[currentLevel] || wordMaster["高3"];
+        const target = pool[Math.floor(Math.random() * pool.length)];
+        
+        // 【圧倒的ランダム】
+        // 不正解の選択肢は「全学年の全単語」からランダムに3つ抽出
+        let wrongAnswers = [];
+        while(wrongAnswers.length < 3) {
+            let r = allMeanings[Math.floor(Math.random() * allMeanings.length)];
+            if (r !== target.m && !wrongAnswers.includes(r)) {
+                wrongAnswers.push(r);
+            }
+        }
+
+        document.getElementById('questionText').innerText = `「${target.w}」の意味は？`;
+        const container = document.getElementById('optionsContainer');
+        container.innerHTML = "";
+        
+        let choices = [target.m, ...wrongAnswers].sort(() => Math.random() - 0.5);
+        
+        choices.forEach(opt => {
+            const b = document.createElement('button');
+            b.className = "option-btn";
+            b.innerText = opt;
+            b.onclick = () => {
+                solved++;
+                if (opt === target.m) {
+                    corrects++;
+                    showFeedback("⭕");
+                } else {
+                    showFeedback("❌");
+                }
+                updateScore(); next();
+            };
+            container.appendChild(b);
+        });
+    }
+
+    function showFeedback(mark) {
+        const fb = document.getElementById('feedback');
+        fb.innerText = mark;
+        fb.className = "active-fb";
+        setTimeout(() => fb.className = "", 600);
+    }
+
+    function updateScore() {
+        document.getElementById('score-display').innerText = `${corrects} / ${solved}`;
+    }
+
+    // タイマー機能
+    function toggleTimer() {
+        const btn = document.getElementById('timerBtn');
+        if (timerId) {
+            clearInterval(timerId);
+            timerId = null;
+            btn.innerText = "START";
+        } else {
+            timerId = setInterval(() => {
+                timeLeft--;
+                if(timeLeft <= 0) { clearInterval(timerId); alert("タイムアップ！"); }
+                let m = Math.floor(timeLeft/60), s = timeLeft%60;
+                document.getElementById('timer-display').innerText = `${m}:${s<10?'0':''}${s}`;
+            }, 1000);
+            btn.innerText = "STOP";
+        }
+    }
+</script>
+</body>
+</html>
